@@ -320,7 +320,7 @@ func (c *Cache) demandPart(ctx context.Context, res AnyResult, address Persisted
 						return err
 					}
 					wcprof.ReadLock(ctx, &c.egraphMu, egraphLockIdent)
-					allowed := c.sessionSatisfiesResourceRequirementsLocked(session, row)
+					allowed := c.resultResourcesSatisfiedLocked(resultResourceScopeFromContext(ctx, session), row)
 					c.egraphMu.RUnlock()
 					if !allowed {
 						return fmt.Errorf("part demand: session no longer satisfies installed requirements")
@@ -486,7 +486,7 @@ func (c *Cache) CheckPartSources(ctx context.Context, res AnyResult, address Per
 	if err != nil {
 		return PartSourceScan{}, err
 	}
-	check := &SourceCheck{drain: drain, candidates: candidates, lookup: lookup, sessionID: session, demand: demand, checked: true}
+	check := &SourceCheck{drain: drain, candidates: candidates, lookup: lookup, resourceScope: resultResourceScopeFromContext(ctx, session), demand: demand, checked: true}
 	if demand != nil {
 		demand.mu.Lock()
 		check.demandRevision = demand.revision
@@ -512,7 +512,7 @@ func (c *Cache) sourceCheckCurrentLocked(check *SourceCheck) bool {
 	if !check.checked || check.drain == nil {
 		return false
 	}
-	current := c.collectPartCandidatesLocked(check.drain.task.row, check.lookup, check.sessionID)
+	current := c.collectPartCandidatesLocked(check.drain.task.row, check.lookup, check.resourceScope)
 	if len(current) != len(check.candidates) {
 		return false
 	}

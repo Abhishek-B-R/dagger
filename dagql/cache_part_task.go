@@ -238,12 +238,19 @@ func (c *Cache) RunLazyTask(ctx context.Context, receiver AnyResult, key LazyGro
 	c.incrementIncomingOwnershipLocked(ctx, row)
 	c.egraphMu.Unlock()
 	defer func() { rerr = errors.Join(rerr, c.releasePartRow(context.WithoutCancel(ctx), row)) }()
-	if err := c.runLazyTask(ctx, receiver, row, key, nil, &spec); err != nil {
+	if err := c.observeMacProvisioningAccess(ctx, receiver); err != nil {
+		return err
+	}
+	err = c.runLazyTask(ctx, receiver, row, key, nil, &spec)
+	if accessErr := c.observeMacProvisioningAccess(ctx, receiver); accessErr != nil {
+		return accessErr
+	}
+	if err != nil {
 		return err
 	}
 	if op.sessionID != "" {
 		wcprof.ReadLock(ctx, &c.egraphMu, egraphLockIdent)
-		allowed := c.sessionSatisfiesResourceRequirementsLocked(op.sessionID, row)
+		allowed := c.resultResourcesSatisfiedLocked(resultResourceScopeFromContext(ctx, op.sessionID), row)
 		c.egraphMu.RUnlock()
 		if !allowed {
 			return fmt.Errorf("part task: session no longer satisfies installed requirements")

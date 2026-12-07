@@ -181,7 +181,7 @@ func (c *Cache) reuseAcquiredScope(ctx context.Context, row *sharedResult, path 
 	defer c.egraphMu.RUnlock()
 	return c.resultsByID[row.id] == row &&
 		partReusableLocked(row, keys) &&
-		c.sessionSatisfiesResourceRequirementsLocked(session, row)
+		c.resultResourcesSatisfiedLocked(resultResourceScopeFromContext(ctx, session), row)
 }
 
 // recordAcquiredScope records a whole scope of row, whose parts are parts, as

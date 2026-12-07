@@ -889,6 +889,7 @@ func (c *Cache) recomputeRequiredSessionResourcesLocked(res *sharedResult) (bool
 		return false, nil
 	}
 	res.requiredSessionResources = reqs
+	res.updateMacProvisioningResourceFlag()
 	res.requiredSessionResourcesGen.Add(1)
 	return true, nil
 }
@@ -2979,6 +2980,7 @@ type sharedResult struct {
 	// set the selection-time subset check validated, so the locked re-check
 	// can be skipped.
 	requiredSessionResourcesGen atomic.Uint64
+	macProvisioningScoped       atomic.Bool
 	// snapshotOwnerLinks are the exact direct snapshot-owner links currently
 	// attached for this result. They are the source of truth for owner lease
 	// cleanup and debug output. Persistence export for newly encoded objects
@@ -3753,7 +3755,7 @@ func (c *Cache) normalizePendingResultCallRefs(ctx context.Context, sessionID st
 // attachment, so adoption must never swap to a result whose attachment could
 // still fail. It only reads the e-graph: the caller holds egraphMu for
 // reading or writing.
-func (c *Cache) canonicalEquivalentSharedResultLocked(sessionID string, res *sharedResult, nowUnix int64, requireCleanAttachment bool) *sharedResult {
+func (c *Cache) canonicalEquivalentSharedResultLocked(scope resultResourceScope, res *sharedResult, nowUnix int64, requireCleanAttachment bool) *sharedResult {
 	if res == nil || res.id == 0 {
 		return nil
 	}
@@ -3772,7 +3774,7 @@ func (c *Cache) canonicalEquivalentSharedResultLocked(sessionID string, res *sha
 		candidates = clean
 	}
 
-	if canonical := c.selectLookupCandidateForSessionLocked(sessionID, candidates); canonical != nil {
+	if canonical := c.selectLookupCandidateForSessionLocked(scope, candidates); canonical != nil {
 		return canonical
 	}
 	return res
@@ -4564,6 +4566,7 @@ func (r Result[T]) WithContentDigest(ctx context.Context, contentDigest digest.D
 		recordType:  r.shared.recordType,
 	}
 	frame = r.shared.loadResultCall()
+	r.shared.updateMacProvisioningResourceFlag()
 	replaced := false
 	for i, extra := range frame.ExtraDigests {
 		if extra.Label != call.ExtraDigestLabelContent {
@@ -4676,6 +4679,7 @@ func (r Result[T]) WithSessionResourceHandle(ctx context.Context, handle Session
 	if frame != nil {
 		r.shared.storeResultCall(frame.fork())
 	}
+	r.shared.updateMacProvisioningResourceFlag()
 	return r, nil
 }
 
@@ -5130,6 +5134,10 @@ func (c *Cache) evaluateOne(ctx context.Context, res AnyResult) (rerr error) {
 	if shared == nil {
 		return nil
 	}
+	if err := c.observeMacProvisioningAccess(ctx, res); err != nil {
+		waiterOp.finish(false)
+		return err
+	}
 	defer func() {
 		if waiterOp.finish(rerr == nil) {
 			rerr = fmt.Errorf("evaluate: %w: %q", ErrCacheSessionReleased, waiterOp.sessionID)
@@ -5143,6 +5151,9 @@ func (c *Cache) evaluateOne(ctx context.Context, res AnyResult) (rerr error) {
 	for {
 		watch.again(ctx, shared, PersistedPartAddress{})
 		err := c.evaluateResolved(ctx, res, shared, nil)
+		if accessErr := c.observeMacProvisioningAccess(ctx, res); accessErr != nil {
+			return accessErr
+		}
 		if partCanReselect(err) {
 			watch.refused(err)
 			continue
@@ -5169,6 +5180,10 @@ func (c *Cache) EvaluateParts(ctx context.Context, res AnyResult, parts ...PartK
 	if shared == nil {
 		return nil
 	}
+	if err := c.observeMacProvisioningAccess(ctx, res); err != nil {
+		waiterOp.finish(false)
+		return err
+	}
 	defer func() {
 		if waiterOp.finish(rerr == nil) {
 			rerr = fmt.Errorf("evaluate: %w: %q", ErrCacheSessionReleased, waiterOp.sessionID)
@@ -5182,6 +5197,9 @@ func (c *Cache) EvaluateParts(ctx context.Context, res AnyResult, parts ...PartK
 	for {
 		watch.again(ctx, shared, PersistedPartAddress{})
 		err := c.evaluateResolved(ctx, res, shared, parts)
+		if accessErr := c.observeMacProvisioningAccess(ctx, res); accessErr != nil {
+			return accessErr
+		}
 		if partCanReselect(err) {
 			watch.refused(err)
 			continue
@@ -6349,6 +6367,12 @@ func (c *Cache) GetOrInitCall(
 	if err != nil {
 		return nil, fmt.Errorf("get or init call: %w", err)
 	}
+	if req != nil && req.ResultCall != nil {
+		if err := c.observeMacProvisioningRef(ctx, req.Receiver); err != nil {
+			op.finish(false)
+			return nil, err
+		}
+	}
 	prepared := req
 	if req != nil && req.ResultCall != nil && req.ResolveObservedInputs != nil {
 		prepared, err = c.prepareObservedCall(ctx, req)
@@ -6358,6 +6382,20 @@ func (c *Cache) GetOrInitCall(
 		}
 	}
 	res, callErr := c.getOrInitCall(ctx, sessionID, resolver, prepared, fn)
+	// A call that materializes an input can fail after it discovers a Mac
+	// dependency. Check inputs even when there is no result to authorize.
+	if req != nil && req.ResultCall != nil {
+		if err := c.observeMacProvisioningRef(ctx, req.Receiver); err != nil {
+			op.finish(false)
+			return nil, err
+		}
+		if callErr != nil {
+			if err := c.observeMacProvisioningCallError(ctx, prepared); err != nil {
+				op.finish(false)
+				return nil, err
+			}
+		}
+	}
 	if prepared != req {
 		req.ObservedInputs = prepared.ObservedInputs
 		req.EffectiveResultCall = prepared.EffectiveResultCall
@@ -6368,6 +6406,12 @@ func (c *Cache) GetOrInitCall(
 			if err := req.OnObservedInputs(ctx, req.ObservedInputs); callErr == nil {
 				callErr = err
 			}
+		}
+	}
+	if callErr == nil {
+		if err := c.observeMacProvisioningAccess(ctx, res); err != nil {
+			op.finish(false)
+			return nil, err
 		}
 	}
 	if callErr == nil {
@@ -6534,6 +6578,7 @@ func (c *Cache) getOrInitCallInner(
 			detached.sessionResourceHandle = shared.sessionResourceHandle
 			if shared.requiredSessionResources != nil {
 				detached.requiredSessionResources = shared.requiredSessionResources.Copy()
+				detached.updateMacProvisioningResourceFlag()
 			}
 		}
 		if onReleaser, ok := UnwrapAs[OnReleaser](val); ok {
@@ -6869,7 +6914,7 @@ func (c *Cache) lookupCacheForDigests(
 	nowUnix := now.Unix()
 	match := c.lookupMatchForDigestsLocked(recipeDigest, extraDigests, nowUnix)
 	c.traceLookupAttempt(ctx, recipeDigest.String(), "", nil, false)
-	hitRes := c.selectLookupCandidateForSessionLocked(sessionID, match.candidates)
+	hitRes := c.selectLookupCandidateForSessionLocked(resultResourceScopeFromContext(ctx, sessionID), match.candidates)
 	if hitRes == nil {
 		c.traceLookupMissNoMatch(ctx, recipeDigest.String(), false, -1, "", 0)
 		c.egraphMu.Unlock()
@@ -6922,6 +6967,9 @@ func (c *Cache) lookupCacheForDigests(
 	}
 	if c.traceEnabled() {
 		c.traceSessionResultTracked(ctx, sessionID, loadedHit, true, trackedCount)
+	}
+	if err := c.observeMacProvisioningAccess(ctx, loadedHit); err != nil {
+		return nil, false, err
 	}
 	return loadedHit, true, nil
 }
@@ -7261,7 +7309,7 @@ func (c *Cache) initCompletedResult(ctx context.Context, resolver TypeResolver, 
 	if oc.val != nil {
 		if existingRes := oc.val.cacheSharedResult(); existingRes != nil && existingRes.id != 0 {
 			wcprof.WriteLock(ctx, &c.egraphMu, egraphLockIdent)
-			oc.res = c.canonicalEquivalentSharedResultLocked(sessionID, existingRes, time.Now().Unix(), true)
+			oc.res = c.canonicalEquivalentSharedResultLocked(resultResourceScopeFromContext(ctx, sessionID), existingRes, time.Now().Unix(), true)
 			// Take the publication handoff hold inside the same critical
 			// section as the canonical pick: the adopted result may be owned
 			// only by another session, and a concurrent session release must
@@ -7296,6 +7344,7 @@ func (c *Cache) initCompletedResult(ctx context.Context, resolver TypeResolver, 
 				oc.res.sessionResourceHandle = shared.sessionResourceHandle
 				if shared.requiredSessionResources != nil {
 					oc.res.requiredSessionResources = shared.requiredSessionResources.Copy()
+					oc.res.updateMacProvisioningResourceFlag()
 				}
 			}
 			if oc.res.loadResultCall() == nil {
@@ -7630,7 +7679,7 @@ func (c *Cache) initCompletedResult(ctx context.Context, resolver TypeResolver, 
 			// without changing its recipe. A session that does not cover
 			// them publishes its own value, not indexed, as it would without
 			// D1, and hits it from then on.
-			if !c.sessionSatisfiesResourceRequirementsLocked(sessionID, cur) {
+			if !c.resultResourcesSatisfiedLocked(resultResourceScopeFromContext(ctx, sessionID), cur) {
 				unindexed = true
 				break
 			}

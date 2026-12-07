@@ -942,7 +942,7 @@ func (c *Cache) installChainPart(ctx context.Context, receiver AnyResult, source
 		}
 		watch.again(ctx, receiver.cacheSharedResult(), source.target)
 		wcprof.WriteLock(commitCtx, &c.egraphMu, egraphLockIdent)
-		if !c.offerAllowedLocked(source.sessionID, source.offerOwner) {
+		if !c.offerAllowedLocked(source.resourceScope(), source.offerOwner) {
 			c.egraphMu.Unlock()
 			return partRefused("chain: offer owner not allowed")
 		}
