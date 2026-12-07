@@ -2492,7 +2492,7 @@ func (state *ContainerExecState) evaluateOutputs(ctx context.Context, container 
 		}
 		stopServiceMonitors()
 		if usedMac != nil && usedMac.Load() {
-			if err := container.requireMacProvisioningAuthority(ctx); err != nil {
+			if err := container.RequireMacProvisioningAuthority(ctx); err != nil {
 				unscopedMacOutput = true
 				return err
 			}
@@ -2536,7 +2536,9 @@ func (state *ContainerExecState) evaluateOutputs(ctx context.Context, container 
 	})
 }
 
-func (container *Container) requireMacProvisioningAuthority(ctx context.Context) error {
+// RequireMacProvisioningAuthority restricts the exec result to the provider
+// owner before the exec makes its outputs available.
+func (container *Container) RequireMacProvisioningAuthority(ctx context.Context) error {
 	if err := ObservePrivateMac(ctx); err != nil {
 		return err
 	}
@@ -2544,7 +2546,7 @@ func (container *Container) requireMacProvisioningAuthority(ctx context.Context)
 	if err != nil {
 		return err
 	}
-	var marker dagql.Result[dagql.Boolean]
+	var marker dagql.Result[dagql.Typed]
 	if err := srv.Select(ctx, srv.Root(), &marker, dagql.Selector{Field: "__macProvisioningResource"}); err != nil {
 		return err
 	}
