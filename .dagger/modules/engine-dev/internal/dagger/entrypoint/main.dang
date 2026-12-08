@@ -94,6 +94,12 @@ type Entrypoint implements ModuleEntrypoint {
             .withArg("gpuSupport", typeDef.withKind(TypeDefKind.BOOLEAN_KIND).withOptional(true), description: "Enable experimental GPU support", sourceMap: sourceMap("docker.go", 32, 2))
         )
         .withFunction(
+          function("MacosBuild", typeDef.withKind(TypeDefKind.VOID_KIND).withOptional(true))
+            .withDescription("The packages that an engine needs outside the engine container compile for\nmacOS (arm64). Code in them, or in a package that they import, that\ncompiles for Linux only goes in a _linux.go file, with a stub for other\nsystems. Test files are not compiled.")
+            .withSourceMap(sourceMap("macos.go", 17, 1))
+            .withCheck
+        )
+        .withFunction(
           function("NetworkCidr", typeDef.withKind(TypeDefKind.STRING_KIND))
             .withSourceMap(sourceMap("main.go", 128, 1))
         )

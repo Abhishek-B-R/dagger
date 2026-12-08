@@ -307,6 +307,16 @@ func (r *EngineDev) LoadToDocker(docker *Socket, opts ...EngineDevLoadToDockerOp
 	}
 }
 
+// The packages that an engine needs outside the engine container compile for
+// macOS (arm64). Code in them, or in a package that they import, that
+// compiles for Linux only goes in a _linux.go file, with a stub for other
+// systems. Test files are not compiled.
+func (r *EngineDev) MacOSBuild() *Check { // engine-dev (../../macos.go:17:1)
+	q := r.query.Select("macosBuild")
+
+	return new(Check).WithGraphQLQuery(q)
+}
+
 func (r *EngineDev) NetworkCidr(ctx context.Context) (string, error) { // engine-dev (../../main.go:128:1)
 	if r.networkCidr != nil {
 		return *r.networkCidr, nil

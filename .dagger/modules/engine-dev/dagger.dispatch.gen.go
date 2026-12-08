@@ -53,6 +53,7 @@ var functions = []functionSpec{
 	{Name: "introspectionJson", Receiver: "EngineDev", FnName: "IntrospectionJSON", Args: map[string]argumentSpec{}},
 	{Name: "introspectionTool", Receiver: "EngineDev", FnName: "IntrospectionTool", Args: map[string]argumentSpec{}},
 	{Name: "loadToDocker", Receiver: "EngineDev", FnName: "LoadToDocker", Args: map[string]argumentSpec{"docker": {Required: false, Default: "", Encoding: "string"}, "name": {Required: false, Default: "\"localhost/dagger-engine.dev:latest\"", Encoding: "string"}, "platform": {Required: false, Default: "", Encoding: "string"}, "gpuSupport": {Required: false, Default: "", Encoding: "json"}}},
+	{Name: "macosBuild", Receiver: "EngineDev", FnName: "MacosBuild", Args: map[string]argumentSpec{}},
 	{Name: "networkCidr", Receiver: "EngineDev", FnName: "NetworkCidr", Args: map[string]argumentSpec{}},
 	{Name: "publish", Receiver: "EngineDev", FnName: "Publish", Args: map[string]argumentSpec{"image": {Required: false, Default: "\"ghcr.io/dagger/engine\"", Encoding: "string"}, "tag": {Required: true, Default: "", Encoding: "json"}, "dryRun": {Required: false, Default: "", Encoding: "json"}, "registryUsername": {Required: false, Default: "", Encoding: "string"}, "registryPassword": {Required: false, Default: "", Encoding: "string"}}},
 	{Name: "releaseDryRun", Receiver: "EngineDev", FnName: "ReleaseDryRun", Args: map[string]argumentSpec{}},
